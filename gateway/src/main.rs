@@ -144,8 +144,7 @@ impl SqliteHost for TenantState {
         use rusqlite::limits::Limit;
         let db_path = self.meta.data_dir.clone();
         let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
-        conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)
-            .map_err(|e| e.to_string())?; // chặn ATTACH
+        conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0).map_err(|e| e.to_string())?; // chặn ATTACH
         self.table.push(DbConn {conn}).map_err(|e| e.to_string())
     }
 }
