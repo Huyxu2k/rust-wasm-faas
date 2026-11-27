@@ -11,6 +11,7 @@
     cargo install wkg
 
     wkg fetch (kéo các thư mục cần dùng vào deps của wit)
+    (wkg wit fetch nếu chưa có thư mục deps trong wit/)
 ```
 - ##### 3. Thêm mục tiêu biên dịch Wasm vào Rust toolchain của bạn
 ```

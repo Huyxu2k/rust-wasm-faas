@@ -3,11 +3,11 @@ use std::{path::PathBuf, sync::Arc, time::{Duration, Instant}};
 use moka::{future::Cache, notification::RemovalCause};
 use tokio::sync::Semaphore;
 use wasmtime::{
-    Config, Engine, InstanceAllocationStrategy, OptLevel, PoolingAllocationConfig, ProfilingStrategy, component::{Component, HasSelf, Linker},
+    Config, Engine, InstanceAllocationStrategy, OptLevel, PoolingAllocationConfig, ProfilingStrategy, Store, component::{Component, HasSelf, Linker},
 };
 use wasmtime_wasi_http::p2::bindings::ProxyPre;
 
-use crate::{EPOCH_TICK, Faas, IDLE_TIMEOUT, MAX_CAPACITY, Result, TenantState, db::{DatabaseManager, TenantMetadata}, error::AppError};
+use crate::{EPOCH_TICK, FaasPre, IDLE_TIMEOUT, MIGRATE_TIMEOUT, MAX_CAPACITY, Result, TenantState, db::{DatabaseManager, TenantMetadata}, error::AppError};
 
 #[derive(Clone)]
 pub struct CompiledTenant {
@@ -77,7 +77,12 @@ impl TenantRuntime {
                 let component = this.load_component(&meta).await?;
                 let range = component.image_range();
                 let compiled_bytes = range.end as usize - range.start as usize;
-                let pre = ProxyPre::new(this.linker.instantiate_pre(&component)?)?;
+                let instance_pre = this.linker.instantiate_pre(&component)?;
+                let pre = ProxyPre::new(instance_pre.clone())?;
+
+                // Chạy migrate trước khi đưa vào cache → mọi request đều thấy DB đã migrate.
+                // try_get_with đảm bảo các request đồng thời chỉ chạy migrate 1 lần.
+                this.run_migrate(&meta, FaasPre::new(instance_pre)?).await?;
 
                 Ok::<_, AppError>(CompiledTenant { meta, pre, compiled_bytes })
         }).await
@@ -85,6 +90,45 @@ impl TenantRuntime {
             AppError::NotFound(m) => AppError::NotFound(m),
             _ => AppError::Internal(anyhow::anyhow!("{e}")),
         })
+    }
+
+    /// Gọi hàm `migrate` do guest export, trên một Store riêng
+    async fn run_migrate(&self, meta: &TenantMetadata, pre: FaasPre<TenantState>) -> Result<()> {
+        let started = Instant::now();
+        let mut store = Store::new(&self.engine, TenantState::new(meta));
+        store.limiter(|s| &mut s.limits);
+        store.set_epoch_deadline(1);
+        store.epoch_deadline_async_yield_and_update(1);
+
+        let run = async {
+            let faas = pre.instantiate_async(&mut store).await?;
+            faas.call_migrate(&mut store).await
+        };
+
+        match tokio::time::timeout(MIGRATE_TIMEOUT, run).await {
+            Ok(Ok(Ok(()))) => {
+                tracing::info!(
+                    tenant_id = %meta.tenant_id,
+                    ms = started.elapsed().as_millis() as u64,
+                    "[Runtime]: Migrate thành công"
+                );
+                Ok(())
+            }
+            // Guest trả về Err(String)
+            Ok(Ok(Err(msg))) => {
+                tracing::warn!(tenant_id = %meta.tenant_id, error = %msg, "[Runtime]: Migrate thất bại");
+                Err(AppError::Guest(format!("migrate thất bại: {msg}")))
+            }
+            // Trap / lỗi wasmtime
+            Ok(Err(e)) => {
+                tracing::warn!(tenant_id = %meta.tenant_id, error = %format!("{e:#}"), "[Runtime]: Migrate lỗi");
+                Err(AppError::WasmtimeError(e))
+            }
+            Err(_) => {
+                tracing::warn!(tenant_id = %meta.tenant_id, "[Runtime]: Migrate chạy quá {MIGRATE_TIMEOUT:?}");
+                Err(AppError::Timeout)
+            }
+        }
     }
 
     /// Ưu tiên nạp file .cwasm, không có -> compile từ wasm rồi lưu lại
@@ -181,11 +225,10 @@ pub fn build_engine() -> Result<Engine> {
 pub fn build_linker(engine: &Engine) ->  Result<Linker<TenantState>> {
     let mut linker = Linker::new(engine);
 
-    // Đăng ký custom FaaS interfaces
-    Faas::add_to_linker::<_, HasSelf<_>>(
-        &mut linker,
-        |state| state,
-    )?;
+    // Đăng ký custome FaaS interfaces
+    // Chỉ đăng ký interface custome
+    crate::faas::platform::logging::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
+    crate::faas::platform::sqlite::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
 
     // Đăng ký WASI
     wasmtime_wasi::p3::add_to_linker(&mut linker)?;

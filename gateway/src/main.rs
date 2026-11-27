@@ -31,6 +31,8 @@ const DEFAULT_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const EPOCH_TICK: Duration = Duration::from_millis(10);
 /// Thời gian tối đa một request được chạy trong Wasm.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Thời gian tối đa cho hàm migrate của guest
+const MIGRATE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Giới hạn kích thước file wasm khi upload
 const MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
 /// Thời gian đợi giải phóng comile khỏi ram
@@ -97,8 +99,10 @@ impl WasiHttpView for TenantState {
 }
 
 bindgen!({
-    path : "../wit/faas.wit",
+    path : "../wit",
     world: "faas",
+    // Store chạy async (WASI async + epoch yield) → export phải gọi bằng call_async
+    exports: { default: async },
     with : {
          "faas:platform/sqlite.connection": DbConn,
     },
@@ -137,14 +141,12 @@ impl LogHost for  TenantState {
 
 impl SqliteHost for TenantState {
     fn open(&mut self,) -> Result<Resource<DbConn>, String> {
+        use rusqlite::limits::Limit;
         let db_path = self.meta.data_dir.clone();
-        let conn = Connection::open(db_path).map_err(|e| e.to_string());
-        match conn {
-            Ok(conn) => {
-                self.table.push(DbConn {conn}).map_err(|e| e.to_string())
-            },
-            Err(e) => Err(e),
-        }
+        let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+        conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)
+            .map_err(|e| e.to_string())?; // chặn ATTACH
+        self.table.push(DbConn {conn}).map_err(|e| e.to_string())
     }
 }
 
@@ -159,7 +161,6 @@ impl HostConnection for TenantState {
     }
 
     fn query(&mut self, self_: Resource<DbConn>, sql: String, params: Vec<String>) -> Result<Vec<Row>, String> {
-        use faas::platform::sqlite::Value;
         let db = self.table.get(&self_).map_err(|e| e.to_string())?;
         let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let col_count = stmt.column_count();
@@ -168,14 +169,7 @@ impl HostConnection for TenantState {
                 .query_map(params_from_iter(params), |row| {
                     let mut vals = Vec::with_capacity(col_count);
                     for i in 0..col_count {
-                        let val = match row.get::<_, SqlValue>(i)? {
-                                SqlValue::Null => Value::Null,
-                                SqlValue::Integer(v) => Value::Integer(v),
-                                SqlValue::Real(v) => Value::Real(v),
-                                SqlValue::Text(v) => Value::Text(v),
-                                SqlValue::Blob(v) => Value::Blob(v),
-                        };
-                        vals.push(val);
+                        vals.push(convert_value(row.get::<_, SqlValue>(i)?));
                     }
                     Ok(vals)
                 })

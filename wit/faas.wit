@@ -34,10 +34,14 @@ interface sqlite {
 }
 
 world faas {
+    // Wasi
+    include wasi:http/proxy@0.2.12;
+
+    // Custome
     import logging;
     import sqlite;
 
     // Hàm dùng để khởi tạo dữ liệu cho Guest
-    //export migrate: func() -> result<_, string>;
+    export migrate: func() -> result<_, string>;
     //export run-task: func() -> result<string, string>;
 }
