@@ -182,10 +182,10 @@ pub fn build_linker(engine: &Engine) ->  Result<Linker<TenantState>> {
     let mut linker = Linker::new(engine);
 
     // Đăng ký custom FaaS interfaces
-    Faas::add_to_linker::<_, HasSelf<_>>(
-        &mut linker,
-        |state| state,
-    )?;
+    // Đăng ký chỉ định interface custome
+    crate::faas::platform::logging::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
+    crate::faas::platform::sqlite::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
+
 
     // Đăng ký WASI
     wasmtime_wasi::p3::add_to_linker(&mut linker)?;
