@@ -105,6 +105,14 @@ bindgen!({
     exports: { default: async },
     with : {
          "faas:platform/sqlite.connection": DbConn,
+         // Dùng lại binding WASI có sẵn thay vì sinh mới, để kiểu resource
+         // (incoming-request, response-outparam, ...) trùng với kiểu mà linker
+         // đăng ký → tránh lỗi "resource type mismatch" khi instantiate Faas.
+         "wasi:http": wasmtime_wasi_http::p2::bindings::http,
+         "wasi:io": wasmtime_wasi::p2::bindings::io,
+         "wasi:clocks": wasmtime_wasi::p2::bindings::clocks,
+         "wasi:random": wasmtime_wasi::p2::bindings::random,
+         "wasi:cli": wasmtime_wasi::p2::bindings::cli,
     },
 });
 

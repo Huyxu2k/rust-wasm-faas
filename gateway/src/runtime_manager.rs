@@ -92,7 +92,7 @@ impl TenantRuntime {
         })
     }
 
-    /// Gọi hàm `migrate` do guest export, trên một Store riêng
+    /// Gọi hàm `migrate` do guest export, trên một Store riêng.
     async fn run_migrate(&self, meta: &TenantMetadata, pre: FaasPre<TenantState>) -> Result<()> {
         let started = Instant::now();
         let mut store = Store::new(&self.engine, TenantState::new(meta));
@@ -222,6 +222,7 @@ pub fn build_engine() -> Result<Engine> {
     Ok(engine)
 }
 
+// Hàm đăng kí linker
 pub fn build_linker(engine: &Engine) ->  Result<Linker<TenantState>> {
     let mut linker = Linker::new(engine);
 
