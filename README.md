@@ -33,7 +33,8 @@ curl --location 'http://127.0.0.1:8080/tenants/upload' \
 --form 'file=@"d:\\HUY\\RUST\\rust-wasm-faas\\target\\wasm32-wasip2\\release\\service-test1.wasm"'
 ```
 - ##### 6. Call with tenant_id
+curl --location 'http://127.0.0.1:8080/fn/{tenant_id}'
 For example
 ```
-curl --location 'http://127.0.0.1:8080/fn/4bef388b-91a5-470e-b457-d09e17212b60'
+curl --location 'http://127.0.0.1:8080/fn/{4bef388b-91a5-470e-b457-d09e17212b60}'
 ```
